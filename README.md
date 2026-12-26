@@ -35,17 +35,24 @@ It is read-only. It never writes to any configuration file.
 
 ## Install
 
-Tools are managed with [mise](https://mise.jdx.dev). bash 4.2 or newer and
-git come from the system. macOS ships bash 3.2, so install a newer one there,
-for example with `brew install bash`.
+**With Homebrew (macOS / Linux):**
+
+```sh
+brew install dpeckham/tap/agentsemdee
+```
+
+**From source (with [mise](https://mise.jdx.dev)):**
+
+bash 4.2 or newer and git come from the system. macOS ships bash 3.2, so
+install a newer one there, for example with `brew install bash`.
 
 ```sh
 mise install
 ln -s "$PWD/bin/agentsemdee" ~/.local/bin/agentsemdee   # optional
 ```
 
-The script puts the fzf, bat, and jq versions pinned in `mise.toml` on its
-own PATH, so it behaves the same from any directory.
+When run from a checkout, the script puts the fzf, bat, and jq versions pinned
+in `mise.toml` on its own PATH, so it behaves the same from any directory.
 
 ## Use
 

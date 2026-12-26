@@ -1,0 +1,176 @@
+name: release
+
+# Pushing a vX.Y.Z tag creates a GitHub Release and updates Formula/agentsemdee.rb
+# in dpeckham/homebrew-tap, then verifies `brew install` on macOS.
+#
+# TAP_GITHUB_TOKEN must be a PAT with Contents: write on dpeckham/homebrew-tap
+# (GITHUB_TOKEN cannot push to another repository). If it is not set yet, the
+# GitHub Release is still created and the tap update is skipped with a notice.
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing version tag to publish/update in tap (e.g. v0.1.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    outputs:
+      tap-written: ${{ steps.tap.outputs.written }}
+    steps:
+      - name: Determine tag and version
+        id: meta
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          tag="${INPUT_TAG:-$REF_NAME}"
+          if [[ ! $tag =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "::error::Tag '$tag' must match vX.Y.Z"
+            exit 1
+          fi
+          version="${BASH_REMATCH[1]}"
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+
+      - name: Verify AMD_VERSION matches tag
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          actual="$(sed -nE 's/^declare -g AMD_VERSION=(.+)$/\1/p' bin/agentsemdee)"
+          if [[ $actual != "$VERSION" ]]; then
+            echo "::error::bin/agentsemdee has AMD_VERSION=$actual, expected $VERSION"
+            exit 1
+          fi
+
+      - name: Create GitHub Release if missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists."
+          else
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --generate-notes
+          fi
+
+      - name: Compute tarball SHA-256
+        id: sha
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          url="https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${TAG}.tar.gz"
+          curl -fsSL "$url" -o source.tar.gz
+          sha="$(sha256sum source.tar.gz | awk '{print $1}')"
+          echo "url=$url" >>"$GITHUB_OUTPUT"
+          echo "sha256=$sha" >>"$GITHUB_OUTPUT"
+
+      - name: Check TAP_GITHUB_TOKEN
+        id: token
+        env:
+          TAP_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+        run: |
+          if [[ -n $TAP_TOKEN ]]; then
+            echo "present=true" >>"$GITHUB_OUTPUT"
+          else
+            echo "::notice::TAP_GITHUB_TOKEN is not set; skipping dpeckham/homebrew-tap update."
+            echo "present=false" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout homebrew-tap
+        if: steps.token.outputs.present == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: dpeckham/homebrew-tap
+          token: ${{ secrets.TAP_GITHUB_TOKEN }}
+          path: tap
+
+      - name: Update Formula/agentsemdee.rb
+        if: steps.token.outputs.present == 'true'
+        id: tap
+        working-directory: tap
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          URL: ${{ steps.sha.outputs.url }}
+          SHA256: ${{ steps.sha.outputs.sha256 }}
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p Formula
+
+          current=""
+          if [[ -f Formula/agentsemdee.rb ]]; then
+            current="$(sed -nE '/^[[:space:]]*url /{s#.*/v([0-9]+\.[0-9]+\.[0-9]+)\.tar\.gz.*#\1#p;q;}' Formula/agentsemdee.rb)"
+          fi
+          if [[ -n $current && $current != "$VERSION" && $(printf '%s\n' "$current" "$VERSION" | sort -V | tail -1) == "$current" ]]; then
+            echo "Tap already has agentsemdee $current, newer than $VERSION; leaving it."
+            exit 0
+          fi
+
+          cat >Formula/agentsemdee.rb <<RUBY
+          class Agentsemdee < Formula
+            desc "Terminal viewer for agent configuration files that apply to a directory"
+            homepage "https://github.com/dpeckham/agentsemdee"
+            url "$URL"
+            sha256 "$SHA256"
+
+            depends_on "bash"
+            depends_on "bat"
+            depends_on "fzf"
+            depends_on "jq"
+
+            def install
+              libexec.install "bin", "lib"
+              inreplace libexec/"bin/agentsemdee",
+                        "#!/usr/bin/env bash",
+                        "#!#{Formula["bash"].opt_bin}/bash"
+              bin.write_env_script libexec/"bin/agentsemdee",
+                                   PATH: "#{Formula["bash"].opt_bin}:#{Formula["bat"].opt_bin}:#{Formula["fzf"].opt_bin}:#{Formula["jq"].opt_bin}:\$PATH"
+            end
+
+            test do
+              assert_match "agentsemdee #{version}", shell_output("#{bin}/agentsemdee --version")
+              output = shell_output("#{bin}/agentsemdee --plain #{testpath}")
+              assert_match "Managed", output
+            end
+          end
+          RUBY
+
+          if git diff --quiet Formula/agentsemdee.rb; then
+            echo "Formula/agentsemdee.rb is already up to date."
+            exit 0
+          fi
+
+          git add Formula/agentsemdee.rb
+          git commit -m "agentsemdee $TAG"
+          git push
+          echo "written=true" >>"$GITHUB_OUTPUT"
+
+  verify:
+    needs: release
+    if: needs.release.outputs.tap-written == 'true'
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Install and test formula from tap
+        run: |
+          brew install dpeckham/tap/agentsemdee
+          brew test dpeckham/tap/agentsemdee
