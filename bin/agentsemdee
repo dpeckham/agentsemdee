@@ -42,6 +42,9 @@ amd_usage() {
 Show the agent configuration that applies to a directory.
 
 Usage: agentsemdee [options] [directory]
+       agentsemdee --setup-agents [--dry-run|--check|--restore]
+
+      --setup-agents  back up personal agent files and install memory defaults
 
   -a, --all      also list locations the agents read that do not exist yet
   -p, --plain    print the table instead of opening the viewer
@@ -76,6 +79,10 @@ amd_tool_paths() {
 }
 
 amd_main() {
+  if [[ ${1:-} == --setup-agents ]]; then
+    shift
+    exec python3 -B "$AMD_ROOT/scripts/setup-agents.py" "$@"
+  fi
   local mode='' all=0 dir='' arg=''
   while (( $# )); do
     case $1 in

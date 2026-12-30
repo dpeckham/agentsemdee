@@ -9,7 +9,7 @@ rules for which of those it loads. agentsemdee lists every location for
 Claude Code, Codex, and OpenCode in one table and says, per agent, whether
 the file is loaded and why.
 
-It is read-only. It never writes to any configuration file.
+The viewer is read-only. The separate `--setup-agents` command can back up and replace personal settings.
 
 ```
  C X O
@@ -109,7 +109,20 @@ higher level: organization skills win over personal ones, and personal ones
 win over project ones. Skills kept in a subfolder, such as the ones Claude
 Code syncs or Codex bundles, show that subfolder as their note.
 
-## What it covers
+## Optional agent setup
+
+Close the agent applications and their background providers first. Use Python 3.13 or newer. From a source checkout, run `mise exec -- bin/agentsemdee --setup-agents --dry-run` to preview.
+
+```sh
+agentsemdee --setup-agents --dry-run
+agentsemdee --setup-agents
+agentsemdee --setup-agents --check
+agentsemdee --setup-agents --restore
+```
+
+After one confirmation, setup moves personal configuration into `$HOME/Agent Files Backup` and installs minimal memory settings for Claude Code and Codex. The backup may contain credentials. See [scope and recovery](agent-defaults/README.md) for the full list, including Antigravity, OpenCode, Pi and T3 Code.
+
+## What the viewer covers
 
 Four kinds of configuration: instruction files, settings files, MCP server
 config, and skills folders.

@@ -1,10 +1,11 @@
 # Tools agentsemdee needs at runtime. `mise install` fetches them.
 # bin/agentsemdee adds these to its own PATH, so it works from any directory.
 [tools]
+python = "3.13.18"
 fzf = "0.74"
 bat = "0.26"
 jq = "1.8"
 
 [tasks.test]
 description = "Run the discovery and redaction tests"
-run = "bash test/run.bash"
+run = ["bash test/run.bash", "python -B -m unittest discover -s scripts"]
