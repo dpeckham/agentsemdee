@@ -20,7 +20,8 @@ class AgentDefaults(unittest.TestCase):
         self.backup = self.home / setup.BACKUP
         self.enterContext(patch.object(Path, "home", return_value=self.home))
         self.enterContext(patch.dict(os.environ, {}, clear=True))
-        self.enterContext(redirect_stdout(StringIO()))
+        self.output = self.enterContext(redirect_stdout(StringIO()))
+        self.processes = self.enterContext(patch.object(setup, "process_list", return_value=[]))
 
     def put(self, name, value="original"):
         path = self.home / name
@@ -63,6 +64,26 @@ class AgentDefaults(unittest.TestCase):
         self.invoke("--restore")
         for name in originals:
             self.assertEqual((self.home / name).read_text(), "original")
+
+    def test_process_warning_in_preview_and_restore(self):
+        self.processes.return_value = [(1, "/bin/codex"), (2, "Claude.exe"),
+                                       (3, "T3 Code (Beta) Helper (Renderer)"), (4, "agy"),
+                                       (5, "opencode"), (6, "pi"), (7, "pilot"), (8, "codex")]
+        self.invoke("--dry-run")
+        warning = self.output.getvalue()
+        for label in setup.PROCESS_NAMES:
+            self.assertIn(label + " running", warning)
+        self.assertIn("Codex running (PID: 1, 8)", warning)
+        self.assertNotIn("pilot", warning)
+        self.invoke()
+        self.invoke("--restore", answer="n")
+        self.assertEqual(self.output.getvalue().count("Codex running"), 3)
+        self.assertTrue(self.backup.exists())
+
+    def test_unavailable_process_check(self):
+        self.processes.side_effect = OSError("missing")
+        self.invoke("--dry-run")
+        self.assertIn("Check running apps manually", self.output.getvalue())
 
     def test_fresh_home_and_newer_changes(self):
         self.invoke()

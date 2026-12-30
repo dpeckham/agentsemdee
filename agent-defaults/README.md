@@ -2,6 +2,8 @@
 
 Run from a private terminal with agents and background providers closed. Use Python 3.13 or newer. The script resolves the current account's home directory on Windows, macOS and Linux.
 
+Preview, setup and restore list recognized running agents and their process IDs before confirmation. This advisory check uses executable names and can miss scripts running under a generic interpreter. Close the listed apps yourself before confirming.
+
 ```sh
 python3 scripts/setup-agents.py --dry-run
 python3 scripts/setup-agents.py

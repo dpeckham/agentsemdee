@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Back up personal agent configuration and install minimal memory defaults."""
 import argparse
+import csv
 import hashlib
 import json
 import os
+import re
 import stat
+import subprocess
 import sys
 import tempfile
 import tomllib
@@ -34,6 +37,56 @@ LOCATIONS = {
     ".pi/agent": ("AGENTS.md AGENTS.override.md CLAUDE.md SYSTEM.md APPEND_SYSTEM.md settings.json "
                   "models.json keybindings.json extensions prompts themes skills"),
 }
+
+
+PROCESS_NAMES = {
+    "Claude Code": ("claude", "claude-code", "claude-agent-acp"),
+    "Codex": ("codex", "codex-code-mode-host", "codex-app-server"),
+    "Antigravity": ("agy", "antigravity", "antigravity-cli", "antigravity-acp"),
+    "OpenCode": ("opencode", "opencode-cli", "opencode desktop"),
+    "Pi": ("pi", "pi-coding-agent"),
+    "T3 Code": ("t3", "t3code", "t3-code", "t3 code", "t3-resource-monitor", "t3-server"),
+}
+
+
+def process_list():
+    windows = os.name == "nt"
+    command = (["tasklist.exe", "/FO", "CSV", "/NH"] if windows else
+               ["ps", "-ww", "-U", str(os.getuid()), "-o", "pid=,comm="])
+    output = subprocess.run(command, capture_output=True, text=True, errors="replace",
+                            timeout=10, check=True).stdout
+    if windows:
+        for row in csv.reader(output.splitlines()):
+            if len(row) >= 2 and row[1].isdigit():
+                yield int(row[1]), row[0]
+    else:
+        for line in output.splitlines():
+            pid, executable = line.split(None, 1)
+            yield int(pid), executable
+
+
+def warn_running_agents():
+    print("Close agent apps and background providers before continuing.")
+    found = {}
+    try:
+        processes = list(process_list())
+    except (OSError, subprocess.SubprocessError, ValueError, csv.Error):
+        processes = []
+    if not processes:
+        print("Process check unavailable. Check running apps manually.")
+        return
+    for pid, executable in processes:
+        name = Path(executable).name.casefold().removesuffix(".exe")
+        name = re.sub(r" helper(?: \([^)]+\))?$", "", name)
+        name = name.removesuffix(" (beta)")
+        for agent, names in PROCESS_NAMES.items():
+            if name in names:
+                found.setdefault(agent, []).append(pid)
+                break
+    if not found:
+        print("No recognized agent processes detected.")
+    for agent, pids in sorted(found.items()):
+        print(f"  {agent} running (PID: {', '.join(map(str, sorted(pids)))})")
 
 
 def linked(path):
@@ -216,6 +269,7 @@ def main():
             raise ValueError(f"Existing backup directory requires manual review: {folder}")
         manifest = json.loads(receipt.read_bytes())
         if args.restore:
+            warn_running_agents()
             if input("Restore original agent files? [y/N] ").strip().lower() == "y":
                 restore(home, folder, manifest)
                 print("Restored original agent files.")
@@ -232,9 +286,9 @@ def main():
     for path in paths:
         print(" ", ascii(path.relative_to(home).as_posix()))
     print("Install", " and ".join(TEMPLATES))
+    warn_running_agents()
     if args.dry_run:
         return
-    print("Close agent apps and background providers before continuing.")
     if input("Back up agent files and install defaults? [y/N] ").strip().lower() != "y":
         sys.exit("Setup deferred. No changes made.")
     install(home, paths)
